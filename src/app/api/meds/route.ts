@@ -1,10 +1,19 @@
 import { NextResponse, connection } from 'next/server';
+import { fetchBioHubSnapshot } from '@/lib/bio-hub';
 import { getRedis, isAuthorizedCron } from '@/lib/redis';
 import { MedLogPayload } from '@/lib/meds';
 
 export async function GET() {
   await connection();
   try {
+    const hub = await fetchBioHubSnapshot();
+    if (hub?.meds) {
+      return NextResponse.json({
+        date: hub.meds.date,
+        taken: hub.meds.taken,
+        updatedAt: hub.generatedAt,
+      });
+    }
     const redis = await getRedis();
     const data = await redis.get('adhd_med_log');
     if (!data) {

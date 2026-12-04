@@ -2643,31 +2643,46 @@ export default function AmbientDashboard() {
                 <span className="text-[10px] text-white/40 truncate">MX Keys</span>
               </div>
 
-              {/* 4. Mouse / AirPods */}
+              {/* 4. Bose / AirPods / Mouse */}
               <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.07] flex flex-col justify-between">
-                <div className="flex items-center gap-1.5 text-white/45 text-[11px] mb-1">
-                  {data.battery?.airpods ? (
-                    <Headphones className="w-3.5 h-3.5 text-teal-400" />
-                  ) : (
-                    <Mouse className="w-3.5 h-3.5 text-indigo-400" />
+                <div className="flex items-center justify-between text-white/45 text-[11px] mb-1">
+                  <div className="flex items-center gap-1.5">
+                    {data.battery?.bose || data.battery?.airpods ? (
+                      <Headphones className="w-3.5 h-3.5 text-teal-400" />
+                    ) : (
+                      <Mouse className="w-3.5 h-3.5 text-indigo-400" />
+                    )}
+                    <span className="truncate">
+                      {data.battery?.bose ? 'Bose QC2' : data.battery?.airpods ? 'AirPods' : 'Mouse'}
+                    </span>
+                  </div>
+                  {data.battery?.bose?.charging && (
+                    <span className="text-amber-400 text-xs font-bold leading-none animate-pulse">⚡</span>
                   )}
-                  <span className="truncate">{data.battery?.airpods ? 'AirPods' : 'Mouse'}</span>
                 </div>
                 <div className={`text-lg font-medium tracking-tight ${
-                  data.battery?.airpods
-                    ? getDeviceBatteryColor(data.battery.airpods.left ?? data.battery.airpods.right).text
-                    : data.battery?.mouse?.percent !== null && data.battery?.mouse?.percent !== undefined
-                      ? getDeviceBatteryColor(data.battery.mouse.percent).text
-                      : 'text-white'
+                  data.battery?.bose
+                    ? getDeviceBatteryColor(data.battery.bose.percent).text
+                    : data.battery?.airpods
+                      ? getDeviceBatteryColor(data.battery.airpods.left ?? data.battery.airpods.right).text
+                      : data.battery?.mouse?.percent !== null && data.battery?.mouse?.percent !== undefined
+                        ? getDeviceBatteryColor(data.battery.mouse.percent).text
+                        : 'text-white'
                 }`}>
-                  {data.battery?.airpods
-                    ? `${data.battery.airpods.left ?? data.battery.airpods.right ?? '--'}%`
-                    : data.battery?.mouse?.percent !== null && data.battery?.mouse?.percent !== undefined
-                      ? `${data.battery.mouse.percent}%`
-                      : 'Active'}
+                  {data.battery?.bose
+                    ? `${data.battery.bose.percent ?? '--'}%`
+                    : data.battery?.airpods
+                      ? `${data.battery.airpods.left ?? data.battery.airpods.right ?? '--'}%`
+                      : data.battery?.mouse?.percent !== null && data.battery?.mouse?.percent !== undefined
+                        ? `${data.battery.mouse.percent}%`
+                        : 'Active'}
                 </div>
                 <span className="text-[10px] text-white/40 truncate">
-                  {data.battery?.airpods ? 'AirPods Pro' : 'Logi LIFT'}
+                  {data.battery?.bose
+                    ? (data.battery.bose.charging ? 'Charging' : 'Headphones')
+                    : data.battery?.airpods
+                      ? 'AirPods Pro'
+                      : (data.battery?.mouse?.name || 'Logi LIFT')}
                 </span>
               </div>
             </div>

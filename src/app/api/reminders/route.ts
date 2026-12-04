@@ -1,4 +1,5 @@
 import { NextResponse, connection } from 'next/server';
+import { fetchBioHubSnapshot } from '@/lib/bio-hub';
 import { getRedis, isAuthorizedCron } from '@/lib/redis';
 
 export interface NormalizedReminder {
@@ -116,6 +117,10 @@ function normalizeRemindersPayload(rawBody: unknown): NormalizedReminder[] {
 export async function GET() {
   await connection();
   try {
+    const hub = await fetchBioHubSnapshot();
+    if (hub?.reminders && hub.reminders.updatedAt) {
+      return NextResponse.json(hub.reminders.items);
+    }
     const redis = await getRedis();
     const data = await redis.get('apple_reminders');
     if (!data) return NextResponse.json([]);

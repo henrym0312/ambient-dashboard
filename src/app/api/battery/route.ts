@@ -1,4 +1,5 @@
 import { NextResponse, connection } from 'next/server';
+import { fetchBioHubSnapshot, forwardToBioHubBatch } from '@/lib/bio-hub';
 import { getRedis, isAuthorizedCron } from '@/lib/redis';
 
 export interface DeviceBatteryItem {
@@ -32,6 +33,7 @@ export interface BatteryFleetData {
   keyboard?: DeviceBatteryItem | null;
   mouse?: DeviceBatteryItem | null;
   airpods?: AirPodsBatteryItem | null;
+  bose?: DeviceBatteryItem | null;
   media?: MediaNowPlaying | null;
   updatedAt?: string;
 }
@@ -41,6 +43,56 @@ const REDIS_KEY = 'dashboard_battery_fleet';
 export async function GET() {
   await connection();
   try {
+    const hub = await fetchBioHubSnapshot();
+    if (hub && Object.keys(hub.batteries).length > 0) {
+      const b = hub.batteries;
+      const apExtra = (b.airpods?.extra ?? {}) as Record<string, number | null | undefined>;
+      return NextResponse.json({
+        macbook: b.macbook
+          ? {
+              percent: b.macbook.percent,
+              charging: b.macbook.charging,
+              powerSource: b.macbook.powerSource ?? undefined,
+              name: b.macbook.label,
+              updatedAt: b.macbook.updatedAt,
+            }
+          : null,
+        iphone: b.iphone
+          ? {
+              percent: b.iphone.percent,
+              charging: b.iphone.charging,
+              name: b.iphone.label,
+              updatedAt: b.iphone.updatedAt,
+            }
+          : null,
+        keyboard: b.keyboard
+          ? { percent: b.keyboard.percent, name: b.keyboard.label, updatedAt: b.keyboard.updatedAt }
+          : null,
+        mouse: b.mouse
+          ? { percent: b.mouse.percent, name: b.mouse.label, updatedAt: b.mouse.updatedAt }
+          : null,
+        airpods: b.airpods
+          ? {
+              left: apExtra.left ?? b.airpods.percent,
+              right: apExtra.right ?? b.airpods.percent,
+              case: apExtra.case ?? null,
+              name: b.airpods.label,
+              updatedAt: b.airpods.updatedAt,
+            }
+          : null,
+        bose: b.bose
+          ? {
+              percent: b.bose.percent,
+              charging: b.bose.charging,
+              name: b.bose.label,
+              updatedAt: b.bose.updatedAt,
+            }
+          : null,
+        media: hub.nowPlaying ?? null,
+        updatedAt: hub.generatedAt,
+      });
+    }
+
     const redis = await getRedis();
     const data = await redis.get(REDIS_KEY);
     if (!data) {
@@ -50,6 +102,7 @@ export async function GET() {
         keyboard: null,
         mouse: null,
         airpods: null,
+        bose: null,
         updatedAt: null,
       });
     }
@@ -108,6 +161,7 @@ export async function POST(req: Request) {
       keyboard: null,
       mouse: null,
       airpods: null,
+      bose: null,
     };
 
     try {
@@ -153,6 +207,13 @@ export async function POST(req: Request) {
         currentFleet.mouse = {
           percent,
           name: name || 'Logi LIFT Mouse',
+          updatedAt: nowIso,
+        };
+      } else if (dev === 'bose' || dev === 'headphones' || dev === 'qc2') {
+        currentFleet.bose = {
+          percent,
+          charging,
+          name: name || 'Bose QC2',
           updatedAt: nowIso,
         };
       }
@@ -203,6 +264,15 @@ export async function POST(req: Request) {
           updatedAt: nowIso,
         };
       }
+      if (body.bose && typeof body.bose === 'object') {
+        const b = body.bose as Record<string, unknown>;
+        currentFleet.bose = {
+          percent: parsePercent(b.percent ?? b.battery),
+          charging: typeof b.charging === 'boolean' ? b.charging : undefined,
+          name: (b.name as string) || 'Bose QC2',
+          updatedAt: nowIso,
+        };
+      }
       if (body.media !== undefined) {
         if (body.media && typeof body.media === 'object') {
           const m = body.media as Record<string, unknown>;
@@ -221,7 +291,10 @@ export async function POST(req: Request) {
     }
 
     currentFleet.updatedAt = nowIso;
-    await redis.set(REDIS_KEY, JSON.stringify(currentFleet));
+    await Promise.all([
+      redis.set(REDIS_KEY, JSON.stringify(currentFleet)),
+      forwardToBioHubBatch(body),
+    ]);
 
     return NextResponse.json({ success: true, fleet: currentFleet });
   } catch (e: unknown) {

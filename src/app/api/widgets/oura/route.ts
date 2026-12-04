@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAuthorised, kvGet, kvSet } from '@/lib/api-auth';
+import { fetchBioHubSnapshot } from '@/lib/bio-hub';
 
 interface OuraTokens {
   access_token: string;
@@ -82,6 +83,28 @@ async function getValidOuraToken(): Promise<string> {
 export async function GET(req: NextRequest) {
   if (!isAuthorised(req)) {
     return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
+  }
+
+  const hub = await fetchBioHubSnapshot();
+  if (hub?.oura && (hub.oura.readiness != null || hub.oura.sleep != null)) {
+    const o = hub.oura;
+    let sleepDur = '--';
+    if (o.sleepHours != null && o.sleepHours > 0) {
+      const totalMins = Math.round(o.sleepHours * 60);
+      sleepDur = `${Math.floor(totalMins / 60)}h ${totalMins % 60}m`;
+    }
+    return NextResponse.json(
+      {
+        readiness: o.readiness ?? '--',
+        sleepScore: o.sleep ?? '--',
+        sleepDur,
+        steps: o.steps ?? '--',
+        stress: o.stressHighMins ?? '--',
+        updatedAt: hub.generatedAt,
+        source: 'bio-hub',
+      },
+      { headers: { 'Cache-Control': 's-maxage=600, stale-while-revalidate=60' } }
+    );
   }
 
   try {

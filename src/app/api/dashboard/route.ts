@@ -2,6 +2,7 @@ import { NextResponse, connection } from 'next/server';
 import Parser from 'rss-parser';
 import ical, { type CalendarComponent, type ParameterValue, type VEvent } from 'node-ical';
 import { getRedis } from '@/lib/redis';
+import { fetchBioHubSnapshot } from '@/lib/bio-hub';
 import { getTuyaDevices, type TuyaDevicesState } from '@/lib/tuya';
 import { getSamsungTvState, type SamsungTvState } from '@/lib/smartthings';
 
@@ -196,8 +197,21 @@ export async function GET() {
   const lat = process.env.LATITUDE || '54.7761';
   const lon = process.env.LONGITUDE || '-1.5733';
 
+  // Fetch canonical telemetry from HenryBioOS first (eliminates duplicate Oura OAuth refresh & Open-Meteo/Coinbase polling)
+  const bioHubPromise = fetchBioHubSnapshot();
+
   // 1. Weather + AQI Task
   const weatherTask = (async (): Promise<WeatherSummary> => {
+    const hub = await bioHubPromise;
+    if (hub?.weather) {
+      return {
+        temp: hub.weather.temp,
+        precipitation: hub.weather.precipitation,
+        aqi: hub.weather.aqi ?? lastGood.weather?.aqi ?? '--',
+        weatherCode: hub.weather.weatherCode,
+        isDay: hub.weather.isDay,
+      };
+    }
     try {
       const [weatherRes, aqiRes] = await Promise.all([
         fetch(
@@ -236,7 +250,7 @@ export async function GET() {
     );
   })();
 
-  // 2. Oura Biometrics Task
+  // 2. Oura Biometrics Task (sourced from HenryBioOS webhook warehouse to avoid single-use OAuth token races)
   const ouraTask = (async (): Promise<OuraMetrics> => {
     const fallbackOura: OuraMetrics = lastGood.oura ?? {
       readiness: '--',
@@ -245,6 +259,25 @@ export async function GET() {
       stress: '--',
       history: [],
     };
+
+    const hub = await bioHubPromise;
+    if (hub?.oura && (hub.oura.readiness !== null || hub.oura.sleep !== null)) {
+      return {
+        readiness: hub.oura.readiness ?? fallbackOura.readiness,
+        sleep: hub.oura.sleep ?? fallbackOura.sleep,
+        steps: hub.oura.steps ?? fallbackOura.steps,
+        stress:
+          hub.oura.stressHighMins !== null
+            ? String(hub.oura.stressHighMins)
+            : hub.oura.stress || fallbackOura.stress,
+        battery: hub.oura.battery ?? fallbackOura.battery ?? null,
+        debugBattery: 'source:henry-bio-os',
+        history: hub.oura.history.map((h) => ({
+          ...h,
+          label: h.label.slice(0, 2),
+        })),
+      };
+    }
 
     if (!redis) return fallbackOura;
 
@@ -467,7 +500,7 @@ export async function GET() {
     return lastGood.news ?? [];
   })();
 
-  // 5. Half Sovereign Live Gold Tracker (Coinbase + CoinGecko -> 3.66g pure 22k gold)
+  // 5. Half Sovereign Live Gold Tracker (sourced from HenryBioOS cache first)
   const goldTask = (async (): Promise<GoldData> => {
     const fallbackGold: GoldData = lastGood.gold ?? {
       paxgUsdt: 4035.0,
@@ -479,6 +512,20 @@ export async function GET() {
       profitPct: -7.51,
       isProfit: false,
     };
+
+    const hub = await bioHubPromise;
+    if (hub?.finance?.gold) {
+      return {
+        paxgUsdt: fallbackGold.paxgUsdt,
+        gbpUsdt: fallbackGold.gbpUsdt,
+        gramPriceGbp: hub.finance.gold.goldPerGram,
+        currentValue: hub.finance.gold.currentValue,
+        purchasePrice: hub.finance.gold.purchasePrice,
+        profitGbp: hub.finance.gold.profitLossGbp,
+        profitPct: hub.finance.gold.profitLossPct,
+        isProfit: hub.finance.gold.isProfit,
+      };
+    }
 
     try {
       // 1. Primary: Coinbase REST API v2 (Direct PAXG-GBP spot price, no US datacenter blocking)

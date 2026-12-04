@@ -8,8 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "setup:reminders": "bash scripts/reminders/install-sync.sh",
-    "setup:meds": "bash scripts/meds/install-meds-sync.sh",
-    "setup:remarkable": "bash scripts/remarkable/install-remarkable.sh"
+    "setup:meds": "bash scripts/meds/install-meds-sync.sh"
   },
   "dependencies": {
     "@upstash/redis": "^1.41.0",
