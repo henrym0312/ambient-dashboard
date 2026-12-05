@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import {
   Activity,
   Calendar,
@@ -40,6 +40,8 @@ import {
   Volume2,
   VolumeX,
   Power,
+  Play,
+  Pause,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -67,6 +69,9 @@ declare global {
 }
 
 const TZ = 'Europe/London';
+const IDLE_PAUSE_MS = 60 * 60 * 1000; // Auto-pause after 1 hour of inactivity
+const LIVE_POLL_MS = 60 * 1000; // Poll every 60s only while unpaused & visible
+const CACHE_STORAGE_KEY = 'ambient_dashboard_cache_v1';
 
 interface WeatherData {
   temp: number | string;
@@ -401,6 +406,18 @@ export default function AmbientDashboard() {
   const [dismissedEventKey, setDismissedEventKey] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [syncError, setSyncError] = useState(false);
+  const [isLive, setIsLive] = useState(false);
+  const lastActivityRef = useRef<number>(0);
+
+  const handleToggleLive = useCallback(() => {
+    setIsLive((prev) => {
+      const next = !prev;
+      if (next) {
+        lastActivityRef.current = Date.now();
+      }
+      return next;
+    });
+  }, []);
 
   const [data, setData] = useState<DashboardState>({
     weather: { temp: '--', precipitation: 0, aqi: '--', weatherCode: 0, isDay: 1 },
@@ -433,8 +450,32 @@ export default function AmbientDashboard() {
     };
   }, []);
 
+  // Restore last cached snapshot locally without hitting any backend on load
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem(CACHE_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { data?: DashboardState; syncedAt?: string };
+      if (parsed.data) {
+        setData(parsed.data);
+      }
+      if (parsed.syncedAt) {
+        const d = new Date(parsed.syncedAt);
+        if (!Number.isNaN(d.getTime())) setLastSyncedAt(d);
+      }
+    } catch {
+      // ignore invalid cache
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isLive) return;
+
+    lastActivityRef.current = Date.now();
+    let cancelled = false;
+
     const fetchDashboard = async () => {
+      if (cancelled || document.hidden) return;
       try {
         const [dashRes, remRes, emailRes, medRes, batRes] = await Promise.allSettled([
           fetch('/api/dashboard', { cache: 'no-store' }),
@@ -444,6 +485,7 @@ export default function AmbientDashboard() {
           fetch('/api/battery', { cache: 'no-store' }),
         ]);
 
+        if (cancelled) return;
         let anySuccess = false;
         const updates: Partial<DashboardState> = {};
 
@@ -514,16 +556,28 @@ export default function AmbientDashboard() {
         }
 
         if (anySuccess) {
-          setData((prev) => ({
-            ...prev,
-            ...updates,
-            oura:
-              updates.oura &&
-              (updates.oura.readiness !== '--' || prev.oura.readiness === '--')
-                ? updates.oura
-                : prev.oura,
-          }));
-          setLastSyncedAt(new Date());
+          const nowSync = new Date();
+          setData((prev) => {
+            const nextData: DashboardState = {
+              ...prev,
+              ...updates,
+              oura:
+                updates.oura &&
+                (updates.oura.readiness !== '--' || prev.oura.readiness === '--')
+                  ? updates.oura
+                  : prev.oura,
+            };
+            try {
+              localStorage.setItem(
+                CACHE_STORAGE_KEY,
+                JSON.stringify({ data: nextData, syncedAt: nowSync.toISOString() }),
+              );
+            } catch {
+              // ignore quota errors
+            }
+            return nextData;
+          });
+          setLastSyncedAt(nowSync);
           setSyncError(false);
         } else {
           setSyncError(true);
@@ -534,10 +588,47 @@ export default function AmbientDashboard() {
       }
     };
 
+    const markActivity = () => {
+      const nowMs = Date.now();
+      if (nowMs - lastActivityRef.current > 5000) {
+        lastActivityRef.current = nowMs;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) return;
+      if (Date.now() - lastActivityRef.current >= IDLE_PAUSE_MS) {
+        setIsLive(false);
+        return;
+      }
+      fetchDashboard();
+    };
+
     fetchDashboard();
-    const interval = setInterval(fetchDashboard, 15000);
-    return () => clearInterval(interval);
-  }, []);
+    const interval = setInterval(fetchDashboard, LIVE_POLL_MS);
+    const idleTimer = setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= IDLE_PAUSE_MS) {
+        setIsLive(false);
+      }
+    }, 15000);
+
+    window.addEventListener('pointerdown', markActivity, { passive: true });
+    window.addEventListener('keydown', markActivity, { passive: true });
+    window.addEventListener('touchstart', markActivity, { passive: true });
+    window.addEventListener('mousemove', markActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      clearInterval(idleTimer);
+      window.removeEventListener('pointerdown', markActivity);
+      window.removeEventListener('keydown', markActivity);
+      window.removeEventListener('touchstart', markActivity);
+      window.removeEventListener('mousemove', markActivity);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isLive]);
 
   const nextEvent = data.events && data.events.length > 0 ? data.events[0] : null;
 
@@ -1911,23 +2002,39 @@ export default function AmbientDashboard() {
           </div>
           <div className="flex items-center gap-2.5 mt-2">
             <span className="text-lg font-medium text-white/55 truncate">{dateString}</span>
-            {lastSyncedAt && (
-              <span
-                title={`Last synced ${syncAgeMins ?? 0}m ago`}
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border shrink-0 ${
-                  isStale
-                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300/90'
-                }`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isStale ? 'bg-amber-400' : 'bg-emerald-400'
-                  }`}
-                />
-                {isStale ? `Stale ${syncAgeMins ?? ''}m` : 'Live'}
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={handleToggleLive}
+              title={
+                isLive
+                  ? `Live (${syncAgeMins ?? 0}m ago) — auto-pauses after 1h inactivity. Click to pause.`
+                  : 'Paused (0 server requests) — click to unpause for 1h.'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border shrink-0 cursor-pointer transition-colors ${
+                !isLive
+                  ? 'bg-white/[0.06] border-white/15 text-white/75 hover:bg-white/[0.12]'
+                  : isStale
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300/90 hover:bg-emerald-500/20'
+              }`}
+            >
+              {isLive ? (
+                <>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isStale ? 'bg-amber-400' : 'bg-emerald-400'
+                    }`}
+                  />
+                  {isStale ? `Stale ${syncAgeMins ?? ''}m` : 'Live'}
+                  <Pause className="w-2.5 h-2.5 ml-0.5 opacity-70" />
+                </>
+              ) : (
+                <>
+                  <Play className="w-2.5 h-2.5 text-sky-300 fill-sky-300" />
+                  <span>Paused · Resume</span>
+                </>
+              )}
+            </button>
 
             {/* TUYA SMART PLUGS (FAN & LAMP) */}
             <div className="flex items-center gap-2.5 shrink-0 ml-1.5">
