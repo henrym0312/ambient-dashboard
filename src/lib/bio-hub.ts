@@ -89,7 +89,9 @@ export interface BioHubSnapshot {
 }
 
 export function getBioHubConfig(): { baseUrl: string; secret: string | undefined } {
-  const baseUrl = (process.env.BIO_INGEST_BASE_URL || 'https://bio.henrymilner.uk').replace(
+  const baseUrl = (
+    process.env.BIO_INGEST_BASE_URL || 'https://henry-bio-os-616955841985.us-central1.run.app'
+  ).replace(
     /\/+$/,
     '',
   );
