@@ -406,7 +406,7 @@ export default function AmbientDashboard() {
   const [dismissedEventKey, setDismissedEventKey] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [syncError, setSyncError] = useState(false);
-  const [isLive, setIsLive] = useState(false);
+  const [isLive, setIsLive] = useState(true);
   const lastActivityRef = useRef<number>(0);
 
   const handleToggleLive = useCallback(() => {
